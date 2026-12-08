@@ -178,7 +178,10 @@ pub trait Curve: 'static + Copy + Clone + Debug + Default + Eq + Ord + Send + Sy
     type Uint: bigint::ArrayEncoding
         + bigint::AddMod<Output = Self::Uint>
         + bigint::Encoding
-        + bigint::Integer
+        + bigint::FixedInteger
+        + From<u64>
+        + subtle::ConstantTimeGreater
+        + subtle::ConditionallySelectable
         + bigint::NegMod<Output = Self::Uint>
         + bigint::Random
         + bigint::RandomMod
