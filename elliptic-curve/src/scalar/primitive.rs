@@ -67,13 +67,16 @@ where
     /// Generate a random [`ScalarPrimitive`].
     pub fn random(rng: &mut impl CryptoRngCore) -> Self {
         Self {
-            inner: C::Uint::random_mod(rng, &NonZero::new(Self::MODULUS).unwrap()),
+            inner: C::Uint::random_mod_vartime(
+                &mut CompatibleRng(rng),
+                &NonZero::new(Self::MODULUS).unwrap(),
+            ),
         }
     }
 
     /// Create a new scalar from [`Curve::Uint`].
     pub fn new(uint: C::Uint) -> CtOption<Self> {
-        CtOption::new(Self { inner: uint }, uint.ct_lt(&Self::MODULUS))
+        CtOption::new(Self { inner: uint }, uint.ct_lt(&Self::MODULUS).into())
     }
 
     /// Decode [`ScalarPrimitive`] from a serialized field element
@@ -97,22 +100,22 @@ where
 
     /// Borrow the inner limbs as a slice.
     pub fn as_limbs(&self) -> &[Limb] {
-        self.inner.as_ref()
+        self.inner.as_limbs()
     }
 
     /// Is this [`ScalarPrimitive`] value equal to zero?
     pub fn is_zero(&self) -> Choice {
-        self.inner.is_zero()
+        self.inner.is_zero().into()
     }
 
     /// Is this [`ScalarPrimitive`] value even?
     pub fn is_even(&self) -> Choice {
-        self.inner.is_even()
+        self.inner.is_even().into()
     }
 
     /// Is this [`ScalarPrimitive`] value odd?
     pub fn is_odd(&self) -> Choice {
-        self.inner.is_odd()
+        self.inner.is_odd().into()
     }
 
     /// Encode [`ScalarPrimitive`] as a serialized field element.
@@ -174,7 +177,7 @@ where
     C: Curve,
 {
     fn ct_eq(&self, other: &Self) -> Choice {
-        self.inner.ct_eq(&other.inner)
+        self.inner.ct_eq(&other.inner).into()
     }
 }
 
@@ -183,7 +186,7 @@ where
     C: Curve,
 {
     fn ct_lt(&self, other: &Self) -> Choice {
-        self.inner.ct_lt(&other.inner)
+        self.inner.ct_lt(&other.inner).into()
     }
 }
 
@@ -192,7 +195,7 @@ where
     C: Curve,
 {
     fn ct_gt(&self, other: &Self) -> Choice {
-        self.inner.ct_gt(&other.inner)
+        ConstantTimeGreater::ct_gt(&self.inner, &other.inner)
     }
 }
 
@@ -257,7 +260,9 @@ where
 
     fn add(self, other: &Self) -> Self {
         Self {
-            inner: self.inner.add_mod(&other.inner, &Self::MODULUS),
+            inner: self
+                .inner
+                .add_mod(&other.inner, &NonZero::new(Self::MODULUS).unwrap()),
         }
     }
 }
@@ -299,7 +304,9 @@ where
 
     fn sub(self, other: &Self) -> Self {
         Self {
-            inner: self.inner.sub_mod(&other.inner, &Self::MODULUS),
+            inner: self
+                .inner
+                .sub_mod(&other.inner, &NonZero::new(Self::MODULUS).unwrap()),
         }
     }
 }
@@ -330,7 +337,7 @@ where
 
     fn neg(self) -> Self {
         Self {
-            inner: self.inner.neg_mod(&Self::MODULUS),
+            inner: self.inner.neg_mod(&NonZero::new(Self::MODULUS).unwrap()),
         }
     }
 }
@@ -360,8 +367,8 @@ where
     C: Curve,
 {
     fn is_high(&self) -> Choice {
-        let n_2 = C::ORDER >> 1;
-        self.inner.ct_gt(&n_2)
+        let n_2 = C::ORDER >> 1u32;
+        ConstantTimeGreater::ct_gt(&self.inner, &n_2)
     }
 }
 
@@ -432,3 +439,20 @@ where
         Self::from_slice(&bytes).map_err(|_| de::Error::custom("scalar out of range"))
     }
 }
+
+// SYSCOIN: Bridge the signer RNG into the fixed bigint without reseeding it.
+struct CompatibleRng<'a, R>(&'a mut R);
+impl<R: rand_core::CryptoRngCore> crypto_bigint::rand_core::TryRng for CompatibleRng<'_, R> {
+    type Error = core::convert::Infallible;
+    fn try_next_u32(&mut self) -> core::result::Result<u32, Self::Error> {
+        Ok(self.0.next_u32())
+    }
+    fn try_next_u64(&mut self) -> core::result::Result<u64, Self::Error> {
+        Ok(self.0.next_u64())
+    }
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> core::result::Result<(), Self::Error> {
+        self.0.fill_bytes(dst);
+        Ok(())
+    }
+}
+impl<R: rand_core::CryptoRngCore> crypto_bigint::rand_core::TryCryptoRng for CompatibleRng<'_, R> {}
